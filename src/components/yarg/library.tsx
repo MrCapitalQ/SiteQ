@@ -6,6 +6,7 @@ import {
   ArrowUpZA,
   Bookmark,
   Dices,
+  Ellipsis,
   Info,
   SlidersHorizontal,
   X,
@@ -13,6 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { GroupedVirtuoso, type GroupedVirtuosoHandle } from "react-virtuoso";
+import { toast } from "sonner";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -23,6 +25,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
 import { Field } from "../ui/field";
 import { HintPopover } from "../ui/hint-popover";
 import { Input } from "../ui/input";
@@ -300,6 +308,50 @@ function parseBookmarks(value: string | null): Bookmark[] {
   }
 }
 
+function parseBookmarkFile(value: string): Bookmark[] | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    if (!Array.isArray(parsed)) {
+      return null;
+    }
+
+    const bookmarks: Bookmark[] = [];
+
+    for (const bookmark of parsed) {
+      if (typeof bookmark === "string" && bookmark.length > 0) {
+        bookmarks.push({
+          id: bookmark,
+          name: "",
+          artist: "",
+          isMaster: false,
+        });
+      } else if (
+        typeof bookmark === "object" &&
+        bookmark !== null &&
+        typeof bookmark.id === "string" &&
+        bookmark.id.length > 0 &&
+        typeof bookmark.name === "string" &&
+        typeof bookmark.artist === "string" &&
+        typeof bookmark.isMaster === "boolean"
+      ) {
+        bookmarks.push({
+          id: bookmark.id,
+          name: bookmark.name,
+          artist: bookmark.artist,
+          isMaster: bookmark.isMaster,
+        });
+      } else {
+        return null;
+      }
+    }
+
+    return bookmarks;
+  } catch {
+    return null;
+  }
+}
+
 function getAlphabetGroup(value: string) {
   const firstCharacter = value.normalize("NFKD").charAt(0).toUpperCase();
 
@@ -386,6 +438,48 @@ export function YargLibrary() {
   );
 
   const virtuosoRef = useRef<GroupedVirtuosoHandle | null>(null);
+  const bookmarkFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const exportBookmarks = () => {
+    const file = new Blob([JSON.stringify(bookmarks, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "yarg-bookmarks.json";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importBookmarks = async (file: File) => {
+    try {
+      const importedBookmarks = parseBookmarkFile(await file.text());
+
+      if (!importedBookmarks) {
+        toast.error("That file is not a valid YARG bookmarks JSON file");
+        return;
+      }
+
+      setBookmarks((current) => {
+        const existingIds = new Set(current.map((bookmark) => bookmark.id));
+        const newBookmarks = importedBookmarks.filter((bookmark) => {
+          if (existingIds.has(bookmark.id)) {
+            return false;
+          }
+
+          existingIds.add(bookmark.id);
+          return true;
+        });
+
+        return [...current, ...newBookmarks];
+      });
+
+      toast.success("Bookmarks merged");
+    } catch {
+      toast.error("Could not read the selected bookmarks file");
+    }
+  };
 
   const availableSortOptions = useMemo(() => {
     const options: Array<(typeof sortOptions)[number]> = [
@@ -1268,6 +1362,8 @@ export function YargLibrary() {
                   <Bookmark className="group-aria-pressed/toggle:fill-foreground" />
                   Bookmarks
                 </Toggle>
+
+                <Separator className="my-2" orientation="vertical" />
                 <Button
                   aria-label="Random"
                   title="Random"
@@ -1315,6 +1411,45 @@ export function YargLibrary() {
                 >
                   <Dices />
                 </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        aria-label="More"
+                        title="More"
+                        variant="outline"
+                        size="icon"
+                        className="bg-background/60 backdrop-blur shadow-[0px_0px_16px_4px] shadow-neutral-300 dark:shadow-neutral-900"
+                      >
+                        <Ellipsis />
+                      </Button>
+                    }
+                  ></DropdownMenuTrigger>
+                  <DropdownMenuContent>
+                    <DropdownMenuItem onClick={exportBookmarks}>
+                      Export bookmarks
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => bookmarkFileInputRef.current?.click()}
+                    >
+                      Import bookmarks
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <input
+                  ref={bookmarkFileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
+
+                    if (file) {
+                      void importBookmarks(file);
+                    }
+                  }}
+                />
               </div>
             </div>
           </div>
