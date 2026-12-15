@@ -1495,7 +1495,7 @@ export function YargLibrary() {
                     View all songs
                   </Button>
                 </Badge>
-                <div className="flex w-full items-center gap-1 overflow-x-auto px-4 sm:px-8 scrollbar-hide">
+                <div className="flex w-full items-center gap-1 overflow-x-auto px-4 sm:px-8 no-scrollbar">
                   <Tag
                     aria-hidden
                     className="text-muted-foreground size-4 shrink-0"
