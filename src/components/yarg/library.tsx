@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import type { Song } from "@/workers/songs.worker";
 import {
   ArrowDown01,
@@ -5,12 +6,15 @@ import {
   ArrowUp10,
   ArrowUpZA,
   Bookmark,
+  BookmarkOff,
   ChevronDown,
   ChevronUp,
+  Circle,
   Dices,
   Ellipsis,
   Info,
   SlidersHorizontal,
+  Tag,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -266,7 +270,54 @@ type GroupNavigationItem = {
 
 const BOOKMARKS_STORAGE_KEY = "yarg-bookmarked-song-ids";
 
-type Bookmark = Pick<Song, "id" | "name" | "artist" | "isMaster">;
+type BookmarkTag = "green" | "red" | "yellow" | "blue" | "orange";
+
+type Bookmark = Pick<Song, "id" | "name" | "artist" | "isMaster"> & {
+  /** null means the bookmark is untagged (a generic bookmark). */
+  tag: BookmarkTag | null;
+};
+
+const bookmarkTagOptions: Array<{
+  value: BookmarkTag;
+  label: string;
+  cssClass: string;
+}> = [
+  {
+    value: "green",
+    label: "Green",
+    cssClass: "fill-green-500 text-green-500",
+  },
+  {
+    value: "red",
+    label: "Red",
+    cssClass: "fill-red-500 text-red-500",
+  },
+  {
+    value: "yellow",
+    label: "Yellow",
+    cssClass: "fill-yellow-500 text-yellow-500",
+  },
+  {
+    value: "blue",
+    label: "Blue",
+    cssClass: "fill-blue-500 text-blue-500",
+  },
+  {
+    value: "orange",
+    label: "Orange",
+    cssClass: "fill-orange-500 text-orange-500",
+  },
+];
+
+function parseBookmarkTag(value: unknown): BookmarkTag | null {
+  return bookmarkTagOptions.some((option) => option.value === value)
+    ? (value as BookmarkTag)
+    : null;
+}
+
+const validBookmarkTags = new Set<BookmarkTag>(
+  bookmarkTagOptions.map((option) => option.value),
+);
 
 function parseBookmarks(value: string | null): Bookmark[] {
   if (!value) {
@@ -282,7 +333,9 @@ function parseBookmarks(value: string | null): Bookmark[] {
 
     return parsed.flatMap((bookmark): Bookmark[] => {
       if (typeof bookmark === "string") {
-        return [{ id: bookmark, name: "", artist: "", isMaster: false }];
+        return [
+          { id: bookmark, name: "", artist: "", isMaster: false, tag: null },
+        ];
       }
 
       if (
@@ -299,6 +352,7 @@ function parseBookmarks(value: string | null): Bookmark[] {
             name: bookmark.name,
             artist: bookmark.artist,
             isMaster: bookmark.isMaster,
+            tag: parseBookmarkTag((bookmark as { tag?: unknown }).tag ?? null),
           },
         ];
       }
@@ -327,6 +381,7 @@ function parseBookmarkFile(value: string): Bookmark[] | null {
           name: "",
           artist: "",
           isMaster: false,
+          tag: null,
         });
       } else if (
         typeof bookmark === "object" &&
@@ -342,6 +397,7 @@ function parseBookmarkFile(value: string): Bookmark[] | null {
           name: bookmark.name,
           artist: bookmark.artist,
           isMaster: bookmark.isMaster,
+          tag: parseBookmarkTag((bookmark as { tag?: unknown }).tag ?? null),
         });
       } else {
         return null;
@@ -352,6 +408,97 @@ function parseBookmarkFile(value: string): Bookmark[] | null {
   } catch {
     return null;
   }
+}
+
+function getBookmarkIconCssClass(tag: BookmarkTag | null) {
+  return (
+    bookmarkTagOptions.find((option) => option.value === tag)?.cssClass ??
+    "group-aria-pressed/toggle:fill-foreground text-foreground"
+  );
+}
+
+type BookmarkTagRow = {
+  songId: string;
+  songName: string;
+  songArtist: string;
+  isMaster: boolean;
+  isBookmarked: boolean;
+  tag: BookmarkTag | null;
+};
+
+/**
+ * Bookmark toggle for a library row. Clicking it always opens a horizontal
+ * popover with the tag colors plus a remove option; new bookmarks are added
+ * untagged immediately.
+ */
+function BookmarkTagButton({
+  bookmark,
+  onAdd,
+  onTag,
+  onRemove,
+}: {
+  bookmark: BookmarkTagRow;
+  onAdd: (bookmark: BookmarkTagRow) => void;
+  onTag: (songId: string, tag: BookmarkTag | null) => void;
+  onRemove: (songId: string) => void;
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Toggle
+            aria-label={`${bookmark.isBookmarked ? "Edit" : "Add"} bookmark for ${bookmark.songName} by ${bookmark.songArtist}`}
+            title={`${bookmark.isBookmarked ? "Edit" : "Add"} bookmark`}
+            pressed={bookmark.isBookmarked}
+            className="flex-none bg-transparent hover:bg-transparent aria-pressed:bg-transparent"
+            size="sm"
+            onClick={() => onAdd(bookmark)}
+          />
+        }
+      >
+        <Bookmark className={getBookmarkIconCssClass(bookmark.tag)} />
+      </PopoverTrigger>
+      <PopoverContent className="w-auto flex-row items-center gap-1 p-1.5">
+        {bookmarkTagOptions.map((option) => (
+          <Button
+            key={option.value}
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Tag ${bookmark.songName} with ${option.label}`}
+            title={`Tag with ${option.label}`}
+            aria-pressed={bookmark.tag === option.value}
+            className={cn("aria-pressed:bg-muted")}
+            onClick={() => onTag(bookmark.songId, option.value)}
+          >
+            <Circle className={option.cssClass} />
+          </Button>
+        ))}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="No tag"
+          title="No tag"
+          aria-pressed={bookmark.tag === null}
+          className="aria-pressed:bg-muted"
+          disabled={!bookmark.isBookmarked}
+          onClick={() => onTag(bookmark.songId, null)}
+        >
+          <Circle />
+        </Button>
+        <Separator orientation="vertical" className="mx-1 self-stretch" />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Remove bookmark for ${bookmark.songName}`}
+          title="Remove bookmark"
+          disabled={!bookmark.isBookmarked}
+          onClick={() => onRemove(bookmark.songId)}
+        >
+          <BookmarkOff />
+        </Button>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 function getAlphabetGroup(value: string) {
@@ -427,6 +574,9 @@ export function YargLibrary() {
   const [selectedSources, setSelectedSources] = useState<string[]>(
     () => searchParams.get("sources")?.split(",").filter(Boolean) ?? [],
   );
+  const [selectedTags, setSelectedTags] = useState<BookmarkTag[]>(() =>
+    getQueryList(searchParams, "tags", validBookmarkTags),
+  );
   const [showBookmarkedOnly, setShowBookmarkedOnly] = useState(
     () => searchParams.get("bookmarked") === "1",
   );
@@ -484,6 +634,43 @@ export function YargLibrary() {
     } catch {
       toast.error("Could not read the selected bookmarks file");
     }
+  };
+
+  const addBookmark = (row: BookmarkTagRow) => {
+    setBookmarks((current) => {
+      if (current.some((bookmark) => bookmark.id === row.songId)) {
+        return current;
+      }
+
+      return [
+        ...current,
+        {
+          id: row.songId,
+          name: row.songName,
+          artist: row.songArtist,
+          isMaster: row.isMaster,
+          tag: null,
+        },
+      ];
+    });
+  };
+
+  const tagBookmark = (songId: string, tag: BookmarkTag | null) => {
+    setBookmarks((current) => {
+      if (!current.some((bookmark) => bookmark.id === songId)) {
+        return current;
+      }
+
+      return current.map((bookmark) =>
+        bookmark.id === songId ? { ...bookmark, tag } : bookmark,
+      );
+    });
+  };
+
+  const removeBookmark = (songId: string) => {
+    setBookmarks((current) =>
+      current.filter((bookmark) => bookmark.id !== songId),
+    );
   };
 
   const availableSortOptions = useMemo(() => {
@@ -584,9 +771,14 @@ export function YargLibrary() {
   const selectedSortLabel =
     availableSortOptions.find((option) => option.value === sortBy)?.label ??
     "Artist";
-  const activeFilterCount = selectedInstruments.length + selectedSources.length;
+  const activeFilterCount =
+    selectedInstruments.length + selectedSources.length + selectedTags.length;
   const bookmarkedSongIds = useMemo(
     () => new Set(bookmarks.map((bookmark) => bookmark.id)),
+    [bookmarks],
+  );
+  const bookmarksById = useMemo(
+    () => new Map(bookmarks.map((bookmark) => [bookmark.id, bookmark])),
     [bookmarks],
   );
   const unavailableBookmarks = useMemo(
@@ -616,6 +808,7 @@ export function YargLibrary() {
               name: song.name,
               artist: song.artist,
               isMaster: song.isMaster,
+              tag: bookmark.tag,
             }
           : bookmark;
       }),
@@ -655,6 +848,12 @@ export function YargLibrary() {
       nextSearchParams.delete("sources");
     }
 
+    if (selectedTags.length > 0) {
+      nextSearchParams.set("tags", selectedTags.join(","));
+    } else {
+      nextSearchParams.delete("tags");
+    }
+
     if (showBookmarkedOnly) {
       nextSearchParams.set("bookmarked", "1");
     } else {
@@ -669,6 +868,7 @@ export function YargLibrary() {
     searchTerm,
     selectedInstruments,
     selectedSources,
+    selectedTags,
     setSearchParams,
     showBookmarkedOnly,
     sortBy,
@@ -729,7 +929,17 @@ export function YargLibrary() {
           selectedSources.length === 0 ||
           selectedSources.some((filter) => song.source === filter);
 
-        return matchesNonVocalFilters && matchesVocalFilters && matchesSource;
+        const bookmarkTag = bookmarksById.get(song.id)?.tag ?? null;
+        const matchesTag =
+          selectedTags.length === 0 ||
+          (bookmarkTag !== null && selectedTags.includes(bookmarkTag));
+
+        return (
+          matchesNonVocalFilters &&
+          matchesVocalFilters &&
+          matchesSource &&
+          matchesTag
+        );
       })
       .sort((a, b) => {
         const isDifficultySort = sortBy !== "artist" && sortBy !== "song";
@@ -769,6 +979,8 @@ export function YargLibrary() {
     searchTerm,
     selectedInstruments,
     selectedSources,
+    selectedTags,
+    bookmarksById,
     songs,
     sortBy,
     sortDirection,
@@ -781,10 +993,12 @@ export function YargLibrary() {
     const query = normalizeSearchTerm(searchTerm);
     const missingBookmarks = unavailableBookmarks.filter(
       (bookmark) =>
-        !query ||
-        normalizeSearchTerm(`${bookmark.name} ${bookmark.artist}`).includes(
-          query,
-        ),
+        (selectedTags.length === 0 ||
+          (bookmark.tag !== null && selectedTags.includes(bookmark.tag))) &&
+        (!query ||
+          normalizeSearchTerm(`${bookmark.name} ${bookmark.artist}`).includes(
+            query,
+          )),
     );
 
     if (missingBookmarks.length > 0) {
@@ -802,7 +1016,7 @@ export function YargLibrary() {
     }
 
     return groups;
-  }, [filteredSongs, searchTerm, sortBy, unavailableBookmarks]);
+  }, [filteredSongs, searchTerm, sortBy, unavailableBookmarks, selectedTags]);
 
   // Only items in expanded groups are rendered, so flat item indices must skip
   // collapsed groups to stay aligned with what GroupedVirtuoso shows.
@@ -1264,10 +1478,60 @@ export function YargLibrary() {
             </div>
 
             {showBookmarkedOnly ? (
-              <Badge className="mx-auto" variant="secondary">
-                <Info data-icon="inline-start" />
-                Viewing bookmarked songs only
-              </Badge>
+              <div className="mx-auto flex max-w-full flex-col items-center gap-2">
+                <Badge variant="secondary">
+                  <Info data-icon="inline-start" />
+                  Viewing bookmarked songs.
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="link"
+                    className="text-current p-0 underline underline-offset-2"
+                    onClick={() => {
+                      setSelectedTags([]);
+                      setShowBookmarkedOnly(false);
+                    }}
+                  >
+                    View all songs
+                  </Button>
+                </Badge>
+                <div className="flex w-full items-center gap-1 overflow-x-auto px-4 sm:px-8">
+                  <Tag
+                    aria-hidden
+                    className="text-muted-foreground size-4 shrink-0"
+                  />
+                  {bookmarkTagOptions.map((option) => {
+                    const isSelected = selectedTags.includes(option.value);
+
+                    return (
+                      <Toggle
+                        key={option.value}
+                        variant="outline"
+                        size="sm"
+                        className="h-7 min-w-7 shrink-0 gap-1 px-2 text-xs [&_svg:not([class*='size-'])]:size-3"
+                        pressed={isSelected}
+                        aria-label={`Filter by ${option.label.toLowerCase()} bookmark tag`}
+                        onClick={() => {
+                          setSelectedTags((current) =>
+                            current.includes(option.value)
+                              ? current.filter(
+                                  (value) => value !== option.value,
+                                )
+                              : [...current, option.value],
+                          );
+                        }}
+                      >
+                        <Circle
+                          className={option.cssClass}
+                          data-icon="inline-start"
+                        />
+                        {option.label}
+                        {isSelected && <X />}
+                      </Toggle>
+                    );
+                  })}
+                </div>
+              </div>
             ) : null}
 
             <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -1413,59 +1677,40 @@ export function YargLibrary() {
                             ) : null}
                           </div>
 
-                          <Toggle
-                            aria-label={
-                              row.type === "unavailable"
-                                ? `Remove bookmark for ${row.bookmark.name || "unknown song"}`
-                                : `${bookmarkedSongIds.has(row.song.id) ? "Remove" : "Add"} bookmark for ${row.song.name} ${row.song.isMaster ? "as made famous by" : "by"} ${row.song.artist}`
-                            }
-                            title={
-                              row.type === "unavailable"
-                                ? "Remove bookmark"
-                                : `${bookmarkedSongIds.has(row.song.id) ? "Remove" : "Add"} bookmark for ${row.song.name} ${row.song.isMaster ? "as made famous by" : "by"} ${row.song.artist}`
-                            }
-                            pressed={
+                          {(() => {
+                            const songId =
+                              row.type === "song"
+                                ? row.song.id
+                                : row.bookmark.id;
+                            const isBookmarked =
                               row.type === "unavailable" ||
-                              bookmarkedSongIds.has(row.song.id)
-                            }
-                            className="flex-none bg-transparent hover:bg-transparent aria-pressed:bg-transparent"
-                            size="sm"
-                            onClick={() => {
-                              if (row.type === "unavailable") {
-                                setBookmarks((current) =>
-                                  current.filter(
-                                    (bookmark) =>
-                                      bookmark.id !== row.bookmark.id,
-                                  ),
-                                );
-                                return;
-                              }
+                              bookmarkedSongIds.has(songId);
 
-                              setBookmarks((current) => {
-                                if (
-                                  current.some(
-                                    (bookmark) => bookmark.id === row.song.id,
-                                  )
-                                ) {
-                                  return current.filter(
-                                    (bookmark) => bookmark.id !== row.song.id,
-                                  );
-                                }
-
-                                return [
-                                  ...current,
-                                  {
-                                    id: row.song.id,
-                                    name: row.song.name,
-                                    artist: row.song.artist,
-                                    isMaster: row.song.isMaster,
-                                  },
-                                ];
-                              });
-                            }}
-                          >
-                            <Bookmark className="group-aria-pressed/toggle:fill-foreground" />
-                          </Toggle>
+                            return (
+                              <BookmarkTagButton
+                                bookmark={{
+                                  songId,
+                                  songName:
+                                    row.type === "song"
+                                      ? row.song.name
+                                      : row.bookmark.name || "unknown song",
+                                  songArtist:
+                                    row.type === "song"
+                                      ? row.song.artist
+                                      : row.bookmark.artist || "unknown artist",
+                                  isMaster:
+                                    row.type === "song"
+                                      ? row.song.isMaster
+                                      : row.bookmark.isMaster,
+                                  isBookmarked,
+                                  tag: bookmarksById.get(songId)?.tag ?? null,
+                                }}
+                                onAdd={addBookmark}
+                                onTag={tagBookmark}
+                                onRemove={removeBookmark}
+                              />
+                            );
+                          })()}
                         </div>
                         {row.type === "song" ? (
                           <div className="flex flex-wrap gap-x-5 gap-y-2 mt-1">
@@ -1489,7 +1734,7 @@ export function YargLibrary() {
               />
 
               {libraryGroups.length === 0 ? (
-                <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm text-muted-foreground">
+                <div className="absolute inset-0 flex items-start justify-center px-4 pt-12 text-center text-sm text-muted-foreground">
                   No songs match your search or filters.
                 </div>
               ) : null}
@@ -1500,6 +1745,10 @@ export function YargLibrary() {
                   className="bg-background/60 backdrop-blur shadow-[0px_0px_16px_4px] shadow-neutral-300 dark:shadow-neutral-900"
                   pressed={showBookmarkedOnly}
                   onClick={() => {
+                    if (showBookmarkedOnly) {
+                      setSelectedTags([]);
+                    }
+
                     setShowBookmarkedOnly((current) => !current);
                   }}
                 >
