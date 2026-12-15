@@ -442,8 +442,9 @@ function BookmarkTagButton({
   onTag: (songId: string, tag: BookmarkTag | null) => void;
   onRemove: (songId: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           <Toggle
@@ -492,7 +493,10 @@ function BookmarkTagButton({
           aria-label={`Remove bookmark for ${bookmark.songName}`}
           title="Remove bookmark"
           disabled={!bookmark.isBookmarked}
-          onClick={() => onRemove(bookmark.songId)}
+          onClick={() => {
+            onRemove(bookmark.songId);
+            setOpen(false);
+          }}
         >
           <BookmarkOff />
         </Button>
