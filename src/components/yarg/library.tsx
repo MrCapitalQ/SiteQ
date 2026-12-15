@@ -5,6 +5,8 @@ import {
   ArrowUp10,
   ArrowUpZA,
   Bookmark,
+  ChevronDown,
+  ChevronUp,
   Dices,
   Ellipsis,
   Info,
@@ -433,6 +435,9 @@ export function YargLibrary() {
   );
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [highlightedRowKey, setHighlightedRowKey] = useState<string | null>(
     null,
   );
@@ -799,9 +804,14 @@ export function YargLibrary() {
     return groups;
   }, [filteredSongs, searchTerm, sortBy, unavailableBookmarks]);
 
+  // Only items in expanded groups are rendered, so flat item indices must skip
+  // collapsed groups to stay aligned with what GroupedVirtuoso shows.
   const libraryItems = useMemo(
-    () => libraryGroups.flatMap((group) => group.items),
-    [libraryGroups],
+    () =>
+      libraryGroups
+        .filter((group) => !collapsedGroupKeys.has(group.key))
+        .flatMap((group) => group.items),
+    [libraryGroups, collapsedGroupKeys],
   );
 
   const groupItemStarts = useMemo(() => {
@@ -809,10 +819,18 @@ export function YargLibrary() {
 
     return libraryGroups.map((group) => {
       const start = itemCount;
-      itemCount += group.items.length;
+
+      if (!collapsedGroupKeys.has(group.key)) {
+        itemCount += group.items.length;
+      }
+
       return start;
     });
-  }, [libraryGroups]);
+  }, [libraryGroups, collapsedGroupKeys]);
+
+  const anyGroupCollapsed = libraryGroups.some((group) =>
+    collapsedGroupKeys.has(group.key),
+  );
 
   const groupHeaders = useMemo(
     () =>
@@ -917,6 +935,105 @@ export function YargLibrary() {
 
     void loadSongs();
   }, []);
+
+  const toggleGroupCollapse = (groupIndex: number) => {
+    const group = libraryGroups[groupIndex];
+
+    if (!group) {
+      return;
+    }
+
+    // If we're collapsing the group and it's partially scrolled off the top of the list, scroll to the start of the
+    // group so it's still visible after collapsing.
+    if (!collapsedGroupKeys.has(group.key)) {
+      const headerElement = document.querySelector<HTMLElement>(
+        `[data-item-index="${groupIndex}"]`,
+      );
+
+      const firstItemElement = document.querySelector<HTMLElement>(
+        `[data-item-group-index="${groupIndex}"]`,
+      );
+
+      const scrollerElement = document.querySelector<HTMLElement>(
+        "[data-virtuoso-scroller]",
+      );
+
+      const firstItemOffset =
+        firstItemElement && scrollerElement && headerElement
+          ? firstItemElement.getBoundingClientRect().top -
+            scrollerElement.getBoundingClientRect().top -
+            headerElement.getBoundingClientRect().height
+          : null;
+
+      if (firstItemOffset && firstItemOffset < 0 && scrollerElement) {
+        virtuosoRef.current?.scrollToIndex({
+          groupIndex: groupIndex,
+          align: "start",
+        });
+      }
+    }
+
+    setCollapsedGroupKeys((current) => {
+      const next = new Set(current);
+
+      if (next.has(group.key)) {
+        next.delete(group.key);
+      } else {
+        next.add(group.key);
+      }
+
+      return next;
+    });
+  };
+
+  const setAllGroupsCollapsed = (collapse: boolean) => {
+    // Remember which group sits at the top of the list so we can anchor back to
+    // it after collapsing/expanding everything, keeping the view roughly stable.
+    const scrollerElement = document.querySelector<HTMLElement>(
+      "[data-virtuoso-scroller]",
+    );
+
+    let anchorGroupIndex: number | null = null;
+
+    if (scrollerElement) {
+      const scrollerTop = scrollerElement.getBoundingClientRect().top;
+
+      // Headers and rows both carry data-item-index, so this covers both; when
+      // everything is collapsed there are no rows left, only headers.
+      for (const element of document.querySelectorAll<HTMLElement>(
+        "[data-item-index]",
+      )) {
+        if (element.getBoundingClientRect().top > scrollerTop + 1) {
+          break;
+        }
+
+        // Rows carry data-item-group-index (their group), headers only carry
+        // data-item-index (which for a header *is* the group index).
+        const index = Number(
+          element.dataset.itemGroupIndex ?? element.dataset.itemIndex,
+        );
+
+        if (Number.isFinite(index)) {
+          anchorGroupIndex = index;
+        }
+      }
+    }
+
+    setCollapsedGroupKeys(
+      collapse ? new Set(libraryGroups.map((group) => group.key)) : new Set(),
+    );
+
+    if (anchorGroupIndex !== null) {
+      const targetGroupIndex = anchorGroupIndex;
+
+      setTimeout(() => {
+        virtuosoRef.current?.scrollToIndex({
+          groupIndex: targetGroupIndex,
+          align: "start",
+        });
+      }, 0);
+    }
+  };
 
   return (
     <>
@@ -1156,29 +1273,57 @@ export function YargLibrary() {
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <GroupedVirtuoso
                 ref={virtuosoRef}
-                groupCounts={libraryGroups.map((group) => group.items.length)}
+                groupCounts={libraryGroups.map((group) =>
+                  collapsedGroupKeys.has(group.key) ? 0 : group.items.length,
+                )}
+                components={{ Footer: () => <div className="h-24"></div> }}
                 className="h-full w-full"
                 style={{ scrollbarGutter: "stable both-edges" }}
                 groupContent={(groupIndex) => {
                   const group = libraryGroups[groupIndex];
 
-                  return group ? (
-                    <div className="max-w-4xl mx-auto px-4 sm:px-8 rounded-full bg-background">
-                      <Button
-                        className={`w-full truncate text-ellipsis ${
+                  if (!group) {
+                    return null;
+                  }
+
+                  const isCollapsed = collapsedGroupKeys.has(group.key);
+
+                  return (
+                    <div className="max-w-4xl mx-auto px-4 sm:px-8 bg-background">
+                      <div
+                        className={`w-full flex items-center ${
                           highlightedRowKey === `header:${group.key}`
                             ? "animate-[library-highlight_3000ms_linear]"
                             : ""
                         }`}
-                        variant="secondary"
-                        onClick={() => setIsGroupDialogOpen(true)}
                       >
-                        <span className="flex items-center justify-center gap-2">
-                          {group.label}
-                        </span>
-                      </Button>
+                        <Button
+                          className="w-full flex-1 min-w-0 truncate text-ellipsis"
+                          variant="secondary"
+                          onClick={() => setIsGroupDialogOpen(true)}
+                        >
+                          <span className="flex items-center justify-center gap-2">
+                            {group.label}
+                          </span>
+                        </Button>
+                        <Button
+                          aria-label={
+                            isCollapsed
+                              ? `Expand ${group.label}`
+                              : `Collapse ${group.label}`
+                          }
+                          title={
+                            isCollapsed ? "Expand section" : "Collapse section"
+                          }
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => toggleGroupCollapse(groupIndex)}
+                        >
+                          {isCollapsed ? <ChevronDown /> : <ChevronUp />}
+                        </Button>
+                      </div>
                     </div>
-                  ) : null;
+                  );
                 }}
                 computeItemKey={(itemIndex) => {
                   const row = libraryItems[itemIndex];
@@ -1200,7 +1345,6 @@ export function YargLibrary() {
                   const isLastSongInGroup =
                     itemIndex ===
                     (groupItemStarts[groupIndex] ?? 0) + group.items.length - 1;
-                  const isLastItem = itemIndex === libraryItems.length - 1;
                   const rowKey =
                     row.type === "song"
                       ? `song:${row.song.id}`
@@ -1215,7 +1359,7 @@ export function YargLibrary() {
                       }`}
                     >
                       <div
-                        className={`pt-4 ${isLastItem ? "pb-24" : isLastSongInGroup ? "pb-8" : ""}`}
+                        className={`pt-4 ${isLastSongInGroup ? "pb-8" : ""}`}
                       >
                         <div className="flex items-center gap-2">
                           {row.type === "unavailable" ? null : (
@@ -1426,6 +1570,13 @@ export function YargLibrary() {
                     }
                   ></DropdownMenuTrigger>
                   <DropdownMenuContent>
+                    <DropdownMenuItem
+                      onClick={() => setAllGroupsCollapsed(!anyGroupCollapsed)}
+                    >
+                      {anyGroupCollapsed
+                        ? "Expand all sections"
+                        : "Collapse all sections"}
+                    </DropdownMenuItem>
                     <DropdownMenuItem onClick={exportBookmarks}>
                       Export bookmarks
                     </DropdownMenuItem>
